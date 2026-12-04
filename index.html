@@ -137,7 +137,6 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 <main id="main"></main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@3.28.1/lib/msal-browser.min.js"></script>
-<script src="https://accounts.google.com/gsi/client" async></script>
 <script>
 "use strict";
 const DEFAULT_CFG = {
@@ -508,58 +507,91 @@ function loadLocal(){
 }
 
 function errMsg(e){ if (e instanceof Error && e.message) return e.message; return e && e.code === "invalid_argument" ? "Não foi possível guardar." : e && e.code === "quota_exceeded" ? "O armazenamento está cheio. Exporta e apaga negócios antigos." : "Não foi possível guardar. Tenta outra vez."; }
-const SHEET_API = "https://sheets.googleapis.com/v4/spreadsheets/1smmgVlrQ9Aks6HAag3GrhA0dqDg-dznjw3sbnZjCmDI";
-const GOOGLE_CLIENT = "377727930868-8bpui5eojpk38egtfbabm388arfa35fa.apps.googleusercontent.com";
-let sheetToken = "", sheetExpiry = 0, sheetConnected = false;
-const sheetRange = suffix => "/values/" + encodeURIComponent("'Negócios'!" + suffix);
-function sheetSession(){
-  return Boolean(sheetToken && Date.now() < sheetExpiry);
-}
-async function sheetCall(path, method = "GET", data){
-  if (!sheetSession()) throw new Error("Liga ao Google Sheets para guardar ou atualizar negócios.");
-  const response = await fetch(SHEET_API + path, {
-    method, headers: { Authorization: "Bearer " + sheetToken, "Content-Type": "application/json" },
-    body: data === undefined ? undefined : JSON.stringify(data)
+const SHEET_SERVICE = "https://script.google.com/macros/s/AKfycbz6T5GGKaKxak2_80Lom4XCSwj9fkoAM_JM7CqYUMnF8XAs_uZmkO_DAox2d3h-fMMiqA/exec";
+let sheetConnected = false, sheetBusy = false;
+let bridgeReady = null, bridgeWindow = null, bridgeOrigin = "";
+const bridgeId = crypto.randomUUID();
+const sheetRequests = new Map();
+let sheetError = "";
+function sheetBridge(){
+  if (bridgeReady) return bridgeReady;
+  bridgeReady = new Promise((resolve, reject) => {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.src = SHEET_SERVICE + "?bridgeId=" + encodeURIComponent(bridgeId);
+    const timeout = setTimeout(() => {
+      frame.remove();
+      window.removeEventListener("message", ready);
+      bridgeReady = null;
+      reject(new Error("O serviço não respondeu. Confirma a publicação do Apps Script."));
+    }, 35000);
+    function ready(event){
+      if (!event.origin.endsWith(".googleusercontent.com") ||
+          event.data?.channel !== "compras-sheet" ||
+          event.data.bridgeId !== bridgeId || !event.data.ready) return;
+      clearTimeout(timeout);
+      window.removeEventListener("message", ready);
+      bridgeWindow = event.source;
+      bridgeOrigin = event.origin;
+      resolve();
+    }
+    window.addEventListener("message", ready);
+    document.body.appendChild(frame);
   });
-  if (response.status === 401){
-    sheetExpiry = 0;
-    showSheetConnection();
-    throw new Error("A sessão Google terminou. Volta a ligar ao Google Sheets.");
-  }
-  if (!response.ok) throw new Error(response.status === 403
-    ? "A conta Google precisa de acesso de edição à folha Compras de Animais."
-    : "O Google Sheets devolveu um erro (" + response.status + ").");
-  return response.json();
+  return bridgeReady;
+}
+window.addEventListener("message", event => {
+  if (event.source !== bridgeWindow || event.origin !== bridgeOrigin ||
+      event.data?.channel !== "compras-sheet" || event.data.bridgeId !== bridgeId) return;
+  const pending = sheetRequests.get(event.data.id);
+  if (!pending) return;
+  clearTimeout(pending.timeout);
+  sheetRequests.delete(event.data.id);
+  const result = event.data.result;
+  if (result?.ok) pending.resolve(result);
+  else pending.reject(new Error(result?.error || "Resposta inválida do serviço."));
+});
+async function sheetRequest(request){
+  await sheetBridge();
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const timeout = setTimeout(() => {
+      sheetRequests.delete(id);
+      reject(new Error("A operação demorou demasiado. Atualiza o histórico para confirmar o resultado."));
+    }, 60000);
+    sheetRequests.set(id, { resolve, reject, timeout });
+    bridgeWindow.postMessage({ channel:"compras-sheet", id, request }, bridgeOrigin);
+  });
 }
 async function sheetRecords(){
-  const result = await sheetCall(sheetRange("A2:H") + "?valueRenderOption=UNFORMATTED_VALUE");
-  const records = new Map();
-  for (const [index, row] of (result.values || []).entries()){
-    if (!row[0]) continue;
-    const deal = JSON.parse(row[7]);
-    if (!deal || String(deal.id) !== String(row[0]) || records.has(String(row[0]))){
-      throw new Error("Existe um ID inválido ou duplicado na folha de negócios.");
-    }
-    records.set(String(deal.id), { row: index + 2, deal });
-  }
-  return records;
-}
-function sheetDealRow(deal){
-  return [String(deal.id), deal.vendedor || "", deal.dataCarregamento || "",
-    loadingWeek(deal.semanaCarregamento || deal.dataCarregamento)?.monday || "",
-    deal.nAnimais ?? "", deal.carregamentoPor || "", deal.classificacao || "", JSON.stringify(deal)];
+  const result = await sheetRequest({ action:"list" });
+  return new Map(result.deals.map(deal => [String(deal.id), { deal }]));
 }
 async function appendSheetDeals(deals){
-  if (!deals.length) return;
-  await sheetCall(sheetRange("A:H") + ":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
-    "POST", { values: deals.map(sheetDealRow) });
+  for (const deal of deals){
+    await sheetRequest({ action:"save", createOnly:true, deal,
+      expectedRevision:0, requestId:crypto.randomUUID() });
+  }
 }
 function showSheetConnection(){
-  const connection = $("#sheet_connection");
-  if (!sheetSession() || !sheetConnected){
-    connection.innerHTML = '<div class="panel"><button class="btn" data-act="connect-sheet">Ligar ao Google Sheets</button><p id="sheet_status" class="small muted" aria-live="polite">Liga a conta Google para consultar e guardar o histórico partilhado.</p></div>';
-  } else {
-    connection.innerHTML = '<div class="panel"><span class="small muted">Histórico no Google Sheets</span> <button class="btn ghost" data-act="connect-sheet">Atualizar negócios</button><p id="sheet_status" class="small muted" aria-live="polite"></p></div>';
+  const box = $("#sheet_connection");
+  box.replaceChildren();
+  if (sheetBusy || sheetError){
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    const text = document.createElement("p");
+    text.className = "small muted";
+    text.setAttribute("aria-live", "polite");
+    text.textContent = sheetBusy ? "A carregar o histórico…" : sheetError;
+    panel.appendChild(text);
+    if (!sheetBusy){
+      const button = document.createElement("button");
+      button.className = "btn ghost";
+      button.dataset.act = "connect-sheet";
+      button.textContent = "Tentar novamente";
+      panel.appendChild(button);
+    }
+    box.appendChild(panel);
   }
 }
 async function syncSheet(){
@@ -570,64 +602,49 @@ async function syncSheet(){
   if (pending.size){
     await appendSheetDeals([...pending.values()]);
     records = await sheetRecords();
-    if ([...pending.keys()].some(id => !records.has(id))) throw new Error("A migração ainda não foi confirmada na folha.");
+    if ([...pending.keys()].some(id => !records.has(id))) {
+      throw new Error("A migração dos registos locais ainda não foi confirmada.");
+    }
   }
-  S.deals = [...records.values()].map(x => x.deal).filter(d => !d.apagadoEm)
+  S.deals = [...records.values()].map(item => item.deal)
+    .filter(deal => !deal.apagadoEm)
     .sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
   sheetConnected = true;
 }
-async function connectSheet(button){
-  const status = $("#sheet_status");
-  button.disabled = true;
-  status.textContent = "A ligar ao Google Sheets…";
+async function connectSheet(){
+  if (sheetBusy) return;
+  sheetBusy = true;
+  sheetError = "";
+  showSheetConnection();
   try {
-    if (!sheetSession()){
-      if (!window.google?.accounts?.oauth2) throw new Error("O início de sessão Google está indisponível. Atualiza a página.");
-      const auth = await new Promise((resolve, reject) => {
-        google.accounts.oauth2.initTokenClient({
-          client_id: GOOGLE_CLIENT,
-          scope: "https://www.googleapis.com/auth/spreadsheets",
-          callback: result => result.error ? reject(new Error("O Google recusou a ligação: " + result.error)) : resolve(result),
-          error_callback: () => reject(new Error("O início de sessão Google foi cancelado ou bloqueado pelo navegador."))
-        }).requestAccessToken();
-      });
-      sheetToken = auth.access_token;
-      sheetExpiry = Date.now() + Math.max(0, Number(auth.expires_in) - 30) * 1000;
-    }
     await syncSheet();
-    showSheetConnection();
     if (S.view !== "form") render();
-    toast("Histórico atualizado.");
   } catch (error){
-    status.textContent = error.message;
-    button.disabled = false;
+    sheetError = error.message;
+  } finally {
+    sheetBusy = false;
+    showSheetConnection();
   }
 }
-async function saveDeal(d){
-  if (!sheetConnected) throw new Error("Liga ao Google Sheets antes de guardar o negócio.");
-  if (!d.id) d.id = crypto.randomUUID();
-  const records = await sheetRecords();
-  const existing = records.get(String(d.id));
-  if (existing?.deal.apagadoEm) throw new Error("Este negócio foi apagado. Atualiza a lista.");
-  if (existing){
-    const range = sheetRange("A" + existing.row + ":H" + existing.row);
-    await sheetCall(range + "?valueInputOption=RAW", "PUT", { values: [sheetDealRow(d)] });
-  } else {
-    await appendSheetDeals([d]);
-  }
-  const index = S.deals.findIndex(deal => deal.id === d.id);
-  if (index < 0) S.deals.unshift({ ...d });
-  else S.deals[index] = { ...d };
-  return d.id;
+async function saveDeal(deal){
+  if (!sheetConnected) throw new Error("Aguarda o carregamento do histórico.");
+  if (!deal.id) deal.id = crypto.randomUUID();
+  const result = await sheetRequest({
+    action:"save", deal, expectedRevision:deal._revision || 0,
+    requestId:crypto.randomUUID()
+  });
+  Object.assign(deal, result.deal);
+  const index = S.deals.findIndex(item => item.id === deal.id);
+  if (index < 0) S.deals.unshift({ ...deal });
+  else S.deals[index] = { ...deal };
+  return deal.id;
 }
 async function deleteDeal(id){
-  if (!sheetConnected) throw new Error("Liga ao Google Sheets antes de apagar o negócio.");
-  const existing = (await sheetRecords()).get(String(id));
-  if (existing && !existing.deal.apagadoEm){
-    await sheetCall(sheetRange("H" + existing.row) + "?valueInputOption=RAW", "PUT",
-      { values: [[JSON.stringify({ ...existing.deal, apagadoEm: new Date().toISOString() })]] });
-  }
-  S.deals = S.deals.filter(d => d.id !== id);
+  const deal = S.deals.find(item => item.id === id);
+  if (!sheetConnected || !deal) throw new Error("Atualiza o histórico antes de continuar.");
+  await sheetRequest({ action:"archive", id,
+    expectedRevision:deal._revision || 0, requestId:crypto.randomUUID() });
+  S.deals = S.deals.filter(item => item.id !== id);
 }
 
 /* ---------- Claude ---------- */
@@ -1051,7 +1068,7 @@ document.addEventListener("change", e => {
       if (j.app !== "compras-gado" || !Array.isArray(j.negocios) || j.negocios.some(d => !d?.id)) {
         throw new Error("Este ficheiro não é uma exportação válida desta página.");
       }
-      if (!sheetConnected) throw new Error("Liga ao Google Sheets antes de importar.");
+      if (!sheetConnected) throw new Error("Aguarda o carregamento do histórico antes de importar.");
       const existing = await sheetRecords();
       const pending = new Map(j.negocios.filter(d => !existing.has(String(d.id))).map(d => [String(d.id), d]));
       await appendSheetDeals([...pending.values()]);
@@ -1069,7 +1086,7 @@ document.addEventListener("change", e => {
 document.addEventListener("input", e => { if (e.target.id && e.target.id.startsWith("g_")) updateResult(); });
 
 /* ---------- arranque ---------- */
-loadLocal(); S.loading = false; showSheetConnection(); render();
+loadLocal(); S.loading = false; render(); connectSheet();
 </script>
 </body>
 </html>
