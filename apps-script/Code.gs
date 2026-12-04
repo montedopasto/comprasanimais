@@ -28,20 +28,21 @@ function prepararLigacao() {
   }
 }
 
-function doGet() {
+function doGet(e) {
+  const bridgeId = String(e && e.parameter && e.parameter.bridgeId || "");
   const page = '<!doctype html><meta charset="utf-8"><script>' +
-    'const origin=' + JSON.stringify(COMPRAS_ORIGIN) + ';' +
+    'const origin=' + JSON.stringify(COMPRAS_ORIGIN) + ';const bridgeId=' + JSON.stringify(bridgeId) + ';' +
     'window.addEventListener("message",function(event){' +
-    'if(event.origin!==origin||event.source!==parent)return;' +
+    'if(event.origin!==origin||event.source!==top)return;' +
     'const input=event.data;' +
     'if(!input||input.channel!=="compras-sheet"||!input.id)return;' +
     'google.script.run.withSuccessHandler(function(result){' +
-    'parent.postMessage({channel:"compras-sheet",id:input.id,result:result},origin);' +
+    'top.postMessage({channel:"compras-sheet",bridgeId:bridgeId,id:input.id,result:result},origin);' +
     '}).withFailureHandler(function(error){' +
-    'parent.postMessage({channel:"compras-sheet",id:input.id,result:{ok:false,error:String(error.message||error)}},origin);' +
+    'top.postMessage({channel:"compras-sheet",bridgeId:bridgeId,id:input.id,result:{ok:false,error:String(error.message||error)}},origin);' +
     '}).comprasPedido(input.request);' +
     '});' +
-    'parent.postMessage({channel:"compras-sheet",ready:true},origin);' +
+    'top.postMessage({channel:"compras-sheet",bridgeId:bridgeId,ready:true},origin);' +
     '</script>';
   return HtmlService.createHtmlOutput(page)
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
