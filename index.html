@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Compras de gado | Monte do Pasto</title>
+<title>[TESTES] Compras de gado | Monte do Pasto</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%90%84%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -124,7 +124,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-vis
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
 </style>
 </head>
-<body>
+<body><div style="background:#ffcf65;color:#222;text-align:center;padding:8px;font-weight:bold">TESTES · Dados guardados apenas neste navegador</div>
 <header class="top"><div class="in">
   <div class="brand">Compras de gado<span>Monte do Pasto</span></div>
   <nav aria-label="Secções">
@@ -496,72 +496,37 @@ function mailBox(m, key){
   const mailto = "mailto:" + m.to.map(encodeURIComponent).join(";") + "?" + [m.cc.length ? "cc=" + m.cc.map(encodeURIComponent).join(";") : "", "subject=" + encodeURIComponent(m.subject)].filter(Boolean).join("&");
   return `<dl class="mailhdr">${row("Para", m.to.join("; "), "to")}${row("Cc", m.cc.join("; "), "cc")}${row("Assunto", m.subject, "subject")}</dl>
   <div class="mail">${m.html}</div>
-  <div class="actions">${outlookReady ? `<button class="btn" data-draft="${key}">Criar email no Outlook</button>` : `<a class="btn" href="${esc(mailto)}" data-copyfirst="${key}:body">Abrir aplicação de email</a>`}<button class="btn ghost" data-copy="${key}:body">Só copiar o corpo</button></div>
+  <div class="actions"><button class="btn" disabled>Outlook desativado em testes</button><button class="btn ghost" data-copy="${key}:body">Só copiar o corpo</button></div>
   <p class="muted small" style="margin-top:10px">${outlookReady ? "Cria um rascunho com o corpo formatado na tua conta Microsoft 365." : "Abre a aplicação de email predefinida e copia o corpo da mensagem. Cola com ⌘V no Mac ou Ctrl+V no Windows."}</p>`;
 }
 
 /* ---------- guardar ---------- */
 function loadLocal(){
-  try { S.deals = JSON.parse(localStorage.getItem("mp-negocios") || "[]"); } catch(e){ S.deals = []; }
-  try { const c = JSON.parse(localStorage.getItem("mp-config") || "null"); if (c) S.cfg = { ...DEFAULT_CFG, ...c }; } catch(e){}
+  try { S.deals = JSON.parse(localStorage.getItem("compras-dev-dados") || "[]"); } catch(e){ S.deals = []; }
+  try { const c = JSON.parse(localStorage.getItem("compras-dev-config") || "null"); if (c) S.cfg = { ...DEFAULT_CFG, ...c }; } catch(e){}
 }
 
 function errMsg(e){ if (e instanceof Error && e.message) return e.message; return e && e.code === "invalid_argument" ? "Não foi possível guardar." : e && e.code === "quota_exceeded" ? "O armazenamento está cheio. Exporta e apaga negócios antigos." : "Não foi possível guardar. Tenta outra vez."; }
-const SHEET_SERVICE = "https://script.google.com/macros/s/AKfycbz6T5GGKaKxak2_80Lom4XCSwj9fkoAM_JM7CqYUMnF8XAs_uZmkO_DAox2d3h-fMMiqA/exec";
-let sheetConnected = false, sheetBusy = false;
-let bridgeReady = null, bridgeWindow = null, bridgeOrigin = "";
-const bridgeId = crypto.randomUUID();
-const sheetRequests = new Map();
-let sheetError = "";
-function sheetBridge(){
-  if (bridgeReady) return bridgeReady;
-  bridgeReady = new Promise((resolve, reject) => {
-    const frame = document.createElement("iframe");
-    frame.hidden = true;
-    frame.src = SHEET_SERVICE + "?bridgeId=" + encodeURIComponent(bridgeId);
-    const timeout = setTimeout(() => {
-      frame.remove();
-      window.removeEventListener("message", ready);
-      bridgeReady = null;
-      reject(new Error("O serviço não respondeu. Confirma a publicação do Apps Script."));
-    }, 35000);
-    function ready(event){
-      if (!event.origin.endsWith(".googleusercontent.com") ||
-          event.data?.channel !== "compras-sheet" ||
-          event.data.bridgeId !== bridgeId || !event.data.ready) return;
-      clearTimeout(timeout);
-      window.removeEventListener("message", ready);
-      bridgeWindow = event.source;
-      bridgeOrigin = event.origin;
-      resolve();
-    }
-    window.addEventListener("message", ready);
-    document.body.appendChild(frame);
-  });
-  return bridgeReady;
-}
-window.addEventListener("message", event => {
-  if (event.source !== bridgeWindow || event.origin !== bridgeOrigin ||
-      event.data?.channel !== "compras-sheet" || event.data.bridgeId !== bridgeId) return;
-  const pending = sheetRequests.get(event.data.id);
-  if (!pending) return;
-  clearTimeout(pending.timeout);
-  sheetRequests.delete(event.data.id);
-  const result = event.data.result;
-  if (result?.ok) pending.resolve(result);
-  else pending.reject(new Error(result?.error || "Resposta inválida do serviço."));
-});
+let sheetConnected = false, sheetBusy = false, sheetError = "";
 async function sheetRequest(request){
-  await sheetBridge();
-  return new Promise((resolve, reject) => {
-    const id = crypto.randomUUID();
-    const timeout = setTimeout(() => {
-      sheetRequests.delete(id);
-      reject(new Error("A operação demorou demasiado. Atualiza o histórico para confirmar o resultado."));
-    }, 60000);
-    sheetRequests.set(id, { resolve, reject, timeout });
-    bridgeWindow.postMessage({ channel:"compras-sheet", id, request }, bridgeOrigin);
-  });
+  const key = "compras-dev-dados";
+  const deals = JSON.parse(localStorage.getItem(key) || "[]");
+  if (request.action === "list") return {deals};
+  const archive = request.action === "archive";
+  const id = archive ? request.id : request.deal.id;
+  const i = deals.findIndex(d => String(d.id) === String(id));
+  const old = deals[i];
+  if (old && request.createOnly) return {deal:old};
+  if (!id || (archive && !old) || old?.apagadoEm || (old?._revision || 0) !== request.expectedRevision)
+    throw new Error("Atualiza a página antes de continuar.");
+  const now = new Date().toISOString();
+  const deal = {...(archive ? {...old, apagadoEm:now} : request.deal),
+    criadoEm:old?.criadoEm || request.deal?.criadoEm || now,
+    atualizadoEm:now, _revision:request.expectedRevision + 1};
+  if (old) deals[i] = deal;
+  else deals.push(deal);
+  localStorage.setItem(key, JSON.stringify(deals));
+  return {deal};
 }
 async function sheetRecords(){
   const result = await sheetRequest({ action:"list" });
@@ -596,16 +561,6 @@ function showSheetConnection(){
 }
 async function syncSheet(){
   let records = await sheetRecords();
-  let local = [];
-  try { local = JSON.parse(localStorage.getItem("mp-negocios") || "[]"); } catch {}
-  const pending = new Map(local.filter(d => d?.id && !records.has(String(d.id))).map(d => [String(d.id), d]));
-  if (pending.size){
-    await appendSheetDeals([...pending.values()]);
-    records = await sheetRecords();
-    if ([...pending.keys()].some(id => !records.has(id))) {
-      throw new Error("A migração dos registos locais ainda não foi confirmada.");
-    }
-  }
   S.deals = [...records.values()].map(item => item.deal)
     .filter(deal => !deal.apagadoEm)
     .sort((a, b) => (b.criadoEm || 0) - (a.criadoEm || 0));
@@ -950,7 +905,7 @@ function viewDefs(){
     <label class="f wide">Uma por linha<textarea id="d_cond" rows="9">${esc((c.condicoes||[]).join("\n"))}</textarea></label>
     <div class="actions"><button class="btn" data-act="save-defs">Guardar definições</button></div>
     <h3 style="margin-top:32px">Cópia de segurança e passagem para outro PC</h3>
-    <p class="muted small">Os negócios ficam no Google Sheets. As definições ficam neste navegador. Podes exportar uma cópia dos negócios e das definições.</p>
+    <p class="muted small">Os negócios de teste e as definições ficam neste navegador. Podes exportar uma cópia dos negócios e das definições.</p>
     <div class="actions"><button class="btn ghost" data-act="export">Exportar ficheiro</button><label class="btn ghost" style="cursor:pointer">Importar ficheiro<input id="imp_file" type="file" accept=".json,application/json" hidden></label></div>
     <p class="small" id="imp_status" aria-live="polite" style="margin-top:10px"></p>
   </div>`;
@@ -1043,7 +998,7 @@ document.addEventListener("click", async e => {
     const c = { ...S.cfg, faturacao: g("d_fat").trim(), equipa: g("d_eq").trim(), empresa: g("d_emp").trim(), nif: g("d_nif").trim(), morada: g("d_mor").trim(),
       categoria: g("d_cat").trim(), refM: num(g("d_refM")), refF: num(g("d_refF")), desconto: num(g("d_desc")) ?? 0, acima: num(g("d_acima")) ?? 100, iva: num(g("d_iva")) ?? 6, condicoes: lines(g("d_cond")) };
     t.disabled = true;
-    try { S.cfg = c; localStorage.setItem("mp-config", JSON.stringify(c)); toast("Definições guardadas."); }
+    try { S.cfg = c; localStorage.setItem("compras-dev-config", JSON.stringify(c)); toast("Definições guardadas."); }
     catch(err){ toast(errMsg(err)); }
     t.disabled = false; return;
   }
@@ -1075,7 +1030,7 @@ document.addEventListener("change", e => {
       await syncSheet();
       if (j.cfg){
         S.cfg = { ...DEFAULT_CFG, ...j.cfg };
-        localStorage.setItem("mp-config", JSON.stringify(S.cfg));
+        localStorage.setItem("compras-dev-config", JSON.stringify(S.cfg));
       }
       render();
       toast(`Importado: ${pending.size} negócio(s) novo(s).`);
