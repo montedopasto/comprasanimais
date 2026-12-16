@@ -1,4 +1,4 @@
-const COMPRAS_SHEET_ID = "1smmgVlrQ9Aks6HAag3GrhA0dqDg-dznjw3sbnZjCmDI";
+const COMPRAS_SHEET_ID = ""; // Configurar apenas uma folha de testes.
 const COMPRAS_ORIGIN = "https://montedopasto.github.io";
 
 function prepararLigacao() {
