@@ -424,18 +424,72 @@ const outlookInit = outlook?.initialize();
 const outlookScopes = ["Mail.ReadWrite"];
 let creatingDraft = false;
 
-async function createDraft(key, button){
-  const message = MAILS[key];
-  if (!message || creatingDraft) return;
-  const status = button.closest(".actions").nextElementSibling;
-  if (!outlook){
-    status.textContent = "A ligação ao Microsoft 365 está indisponível.";
-    return;
+function mesmoFecho(a,b){
+  if (!a?.l || !b?.l || a.iva !== b.iva || Object.keys(a.l).length !== Object.keys(b.l).length) return false;
+  return Object.keys(b.l).every(id => ["peso","n","preco"].every(k => a.l[id]?.[k] === b.l[id][k]));
+}
+async function fecharParaEmail(){
+  const atual = cur();
+  if (!atual || !sheetConnected) throw new Error("Aguarda a ligação ao histórico.");
+  const fecho = readFecho();
+  const deal = { ...atual, fecho, estado:"fechado",
+    fechadoEm: atual.estado === "fechado" && atual.fechadoEm || Date.now() };
+  const calculo = calcDeal(deal, fecho);
+  for (const lote of lotesOf(deal)){
+    const x = fecho.l[lote.id];
+    const preenchido = ["g_p_", "g_n_"].some(prefix => ($("#" + prefix + lote.id)?.value || "").trim());
+    if (preenchido && !(x.peso === 0 && x.n === 0) &&
+        (!(x.peso > 0) || !Number.isInteger(x.n) || x.n <= 0 || !(x.preco > 0)))
+      throw new Error("Confirma o peso, o número de animais e o preço de cada lote preenchido.");
   }
+  if (!calculo.ok) throw new Error("Faltam valores para fechar o negócio.");
+  const mensagem = emailValores(deal, calculo);
+  const rev = atual._revision || 0;
+  if (atual.estado === "fechado" && mesmoFecho(atual.fecho, fecho)){
+    const guardado = (await sheetRecords()).get(String(atual.id))?.deal;
+    if (!guardado || guardado.apagadoEm || guardado.estado !== "fechado" ||
+        (guardado._revision || 0) !== rev || !mesmoFecho(guardado.fecho, fecho))
+      throw new Error("Os dados mudaram. Atualiza a lista antes de continuar.");
+  } else {
+    await saveDeal(deal);
+    if (deal._revision !== rev + 1 || deal.estado !== "fechado" ||
+        !mesmoFecho(deal.fecho, fecho))
+      throw new Error("Não foi possível confirmar o fecho no histórico.");
+  }
+  return mensagem;
+}
+
+async function createDraft(key, button){
+  let message = MAILS[key];
+  if (!message || creatingDraft) return;
+  let status = button.closest(".actions").nextElementSibling;
   creatingDraft = true;
   button.disabled = true;
-  status.textContent = "A preparar o rascunho…";
+  let confirmado = false;
   try {
+    if (key === "valores"){
+      status.textContent = "A confirmar o fecho no histórico…";
+      const step = button.closest(".stepbox");
+      step.inert = true;
+      try {
+        message = await fecharParaEmail();
+        confirmado = true;
+      } catch (error){
+        status.textContent = errMsg(error) + " Não foi criado nenhum email.";
+        return;
+      } finally { step.inert = false; }
+      if (!button.isConnected) { toast("Negócio fechado. Volta ao negócio para criar o email."); return; }
+      render();
+      button = document.querySelector('[data-draft="valores"]');
+      if (!button) return;
+      button.disabled = true;
+      status = button.closest(".actions").nextElementSibling;
+    }
+    if (!outlook){
+      status.textContent = "A ligação ao Microsoft 365 está indisponível.";
+      return;
+    }
+    status.textContent = "A preparar o rascunho…";
     await outlookInit;
     const account = outlook.getActiveAccount();
     let auth;
@@ -486,7 +540,8 @@ async function createDraft(key, button){
       : "Não foi possível concluir a operação. Verifica a pasta Rascunhos antes de tentar novamente.";
   } finally {
     creatingDraft = false;
-    button.disabled = false;
+    if (button) button.disabled = false;
+    if (confirmado && status.isConnected) status.prepend("Negócio fechado e guardado. ");
   }
 }
 
@@ -497,7 +552,7 @@ function mailBox(m, key){
   return `<dl class="mailhdr">${row("Para", m.to.join("; "), "to")}${row("Cc", m.cc.join("; "), "cc")}${row("Assunto", m.subject, "subject")}</dl>
   <div class="mail">${m.html}</div>
   <div class="actions">${outlookReady ? `<button class="btn" data-draft="${key}">Criar email no Outlook</button>` : `<a class="btn" href="${esc(mailto)}" data-copyfirst="${key}:body">Abrir aplicação de email</a>`}<button class="btn ghost" data-copy="${key}:body">Só copiar o corpo</button></div>
-  <p class="muted small" style="margin-top:10px">${outlookReady ? "Cria um rascunho com o corpo formatado na tua conta Microsoft 365." : "Abre a aplicação de email predefinida e copia o corpo da mensagem. Cola com ⌘V no Mac ou Ctrl+V no Windows."}</p>`;
+  <p class="muted small" style="margin-top:10px">${outlookReady ? (key === "valores" ? "Ao criar o email, o negócio é guardado e fechado antes de criar o rascunho. O envio é manual." : "Cria um rascunho com o corpo formatado na tua conta Microsoft 365.") : "Abre a aplicação de email predefinida e copia o corpo da mensagem. Cola com ⌘V no Mac ou Ctrl+V no Windows."}</p>`;
 }
 
 /* ---------- guardar ---------- */
