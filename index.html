@@ -574,7 +574,19 @@ function sheetBridge(){
     const frame = document.createElement("iframe");
     frame.hidden = true;
     frame.src = SHEET_SERVICE + "?bridgeId=" + encodeURIComponent(bridgeId);
+    // Uma segunda sessão Google pode redirecionar o Apps Script para /u/1.
+    // Só a primeira ligação pronta recebe pedidos de leitura ou gravação.
+    let alternate;
+    const retry = setTimeout(() => {
+      alternate = document.createElement("iframe");
+      alternate.hidden = true;
+      alternate.setAttribute("credentialless", "");
+      alternate.src = SHEET_SERVICE + "?authuser=0&bridgeId=" + encodeURIComponent(bridgeId);
+      document.body.appendChild(alternate);
+    }, 6500);
     const timeout = setTimeout(() => {
+      clearTimeout(retry);
+      alternate?.remove();
       frame.remove();
       window.removeEventListener("message", ready);
       bridgeReady = null;
@@ -585,6 +597,7 @@ function sheetBridge(){
           event.data?.channel !== "compras-sheet" ||
           event.data.bridgeId !== bridgeId || !event.data.ready) return;
       clearTimeout(timeout);
+      clearTimeout(retry);
       window.removeEventListener("message", ready);
       bridgeWindow = event.source;
       bridgeOrigin = event.origin;
